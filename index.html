@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Threads Monitor</title>
+<style>
+  :root { --bg:#fff; --fg:#1a1a1a; --muted:#6b6b6b; --line:#e3e3e3; --accent:#111; --err:#b42318; --ok:#067647; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#eee; --muted:#9a9a9a; --line:#2c2c2c; --accent:#f2f2f2; --err:#f97066; --ok:#47cd89; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 64px; }
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; gap:12px; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:16px; margin:0 0 4px; }
+  section { border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  p.hint { color:var(--muted); margin:0 0 12px; font-size:13px; }
+  button { font:inherit; padding:7px 14px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); color:var(--bg); border-color:var(--accent); }
+  input[type=text], input[type=number], textarea, select { font:inherit; width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--fg); }
+  textarea { min-height:90px; resize:vertical; }
+  label { display:block; font-weight:600; margin:12px 0 4px; }
+  .row { display:flex; gap:8px; } .row > input { flex:1; } .row > select { width:130px; }
+  ul { list-style:none; margin:12px 0 0; padding:0; }
+  li { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--line); }
+  li .t { flex:1; word-break:break-word; } li.off .t { opacity:.5; text-decoration:line-through; }
+  .tag { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:6px; padding:1px 6px; }
+  .msg { padding:10px 12px; border-radius:8px; margin-bottom:16px; border:1px solid var(--line); }
+  .msg.err { color:var(--err); } .msg.ok { color:var(--ok); }
+  .center { text-align:center; padding:64px 0; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const api = async (method, url, body) => {
+  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) { render(null); throw new Error('Потрібен вхід'); }
+  if (!r.ok) throw new Error(data.error || 'Помилка ' + r.status);
+  return data;
+};
+const flash = (text, cls = 'ok') => { const m = $('#flash'); if (m) m.innerHTML = `<div class="msg ${cls}">${esc(text)}</div>`; };
+
+function login(err) {
+  $('#app').innerHTML = `
+    <div class="center">
+      <h1>Threads Monitor</h1>
+      <p class="hint">Внутрішній інструмент Solve Marketing</p>
+      ${err ? `<div class="msg err">${esc(err)}</div>` : ''}
+      <p><a href="/auth/login"><button class="primary">Увійти через Threads</button></a></p>
+    </div>`;
+}
+
+async function render(me) {
+  const err = new URLSearchParams(location.search).get('error');
+  if (!me) return login(err);
+  const [queries, s] = await Promise.all([api('GET', '/api/queries'), api('GET', '/api/settings')]);
+  const tokenWarn = me.token && me.token.status !== 'active'
+    ? `<div class="msg err">Токен Threads не активний. Увійдіть заново.</div>` : '';
+  $('#app').innerHTML = `
+    <header><h1>Threads Monitor</h1>
+      <div>@${esc(me.user.username)} <button id="logout">Вийти</button></div></header>
+    <div id="flash">${tokenWarn}</div>
+
+    <section>
+      <h2>Пошукові запити</h2>
+      <p class="hint">Ваші ключові слова й теги. Бачите й редагуєте лише ви.</p>
+      <div class="row">
+        <input type="text" id="qtext" placeholder="Напр. «потрібен SMM» або тег" maxlength="100">
+        <select id="qkind"><option value="KEYWORD">Слово/фраза</option><option value="TAG">Тег</option></select>
+        <button class="primary" id="qadd">Додати</button>
+      </div>
+      <ul id="qlist">${queries.map((q) => `
+        <li class="${q.active ? '' : 'off'}" data-id="${q.id}">
+          <span class="t">${esc(q.text)}</span><span class="tag">${q.kind === 'TAG' ? 'тег' : 'слово'}</span>
+          <button data-act="toggle">${q.active ? 'Вимкнути' : 'Увімкнути'}</button>
+          <button data-act="edit">Змінити</button>
+          <button data-act="del">Видалити</button>
+        </li>`).join('') || '<li><span class="t" style="color:var(--muted)">Запитів ще немає</span></li>'}</ul>
+    </section>
+
+    <section>
+      <h2>Фільтри та стиль</h2>
+      <label for="neg">Мінус-слова</label>
+      <p class="hint">Через кому або з нового рядка. Дописи з цими словами будуть відкинуті.</p>
+      <textarea id="neg">${esc(s.negative_words.join('\n'))}</textarea>
+      <label for="rel">Критерії релевантності</label>
+      <p class="hint">Які дописи нам цікаві: хто автор, про що просить, які ознаки потреби в маркетингу.</p>
+      <textarea id="rel">${esc(s.relevance_criteria)}</textarea>
+      <label for="tone">Tone of voice для коментарів</label>
+      <textarea id="tone">${esc(s.tone_of_voice)}</textarea>
+      <label for="runs">Запусків пошуку на добу</label>
+      <input type="number" id="runs" min="1" max="24" value="${s.runs_per_day}" style="width:100px">
+      <p><button class="primary" id="save">Зберегти</button></p>
+    </section>`;
+
+  $('#logout').onclick = async () => { await api('POST', '/auth/logout', {}).catch(() => {}); render(null); };
+  $('#qadd').onclick = async () => {
+    try { await api('POST', '/api/queries', { text: $('#qtext').value, kind: $('#qkind').value }); render(me); }
+    catch (e) { flash(e.message, 'err'); }
+  };
+  $('#qtext').onkeydown = (e) => { if (e.key === 'Enter') $('#qadd').click(); };
+  $('#qlist').onclick = async (e) => {
+    const btn = e.target.closest('button'); if (!btn) return;
+    const li = btn.closest('li'), id = li.dataset.id, q = queries.find((x) => x.id == id);
+    try {
+      if (btn.dataset.act === 'toggle') await api('PATCH', `/api/queries/${id}`, { active: !q.active });
+      if (btn.dataset.act === 'edit') {
+        const t = prompt('Новий текст запиту', q.text); if (t === null) return;
+        await api('PATCH', `/api/queries/${id}`, { text: t });
+      }
+      if (btn.dataset.act === 'del') { if (!confirm('Видалити запит?')) return; await api('DELETE', `/api/queries/${id}`); }
+      render(me);
+    } catch (er) { flash(er.message, 'err'); }
+  };
+  $('#save').onclick = async () => {
+    try {
+      await api('PUT', '/api/settings', {
+        negative_words: $('#neg').value, relevance_criteria: $('#rel').value,
+        tone_of_voice: $('#tone').value, runs_per_day: Number($('#runs').value) });
+      flash('Збережено');
+    } catch (e) { flash(e.message, 'err'); }
+  };
+}
+
+fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then(render);
+</script>
+</body>
+</html>
